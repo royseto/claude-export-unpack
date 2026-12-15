@@ -1,34 +1,8 @@
 #!/usr/bin/env python3
 """Download every file of a Claude account data export into one folder.
 
-How the current export format works (observed December 2026):
-
-  * The emailed link (https://claude.ai/export/<org>/download/<token>) opens a
-    page. That page asks the claude.ai API for a signed Google Cloud Storage
-    URL and downloads a small JSON manifest, manifest-<...>.json.
-  * The manifest lists data files (conversations, projects, memories, ...).
-    Each entry has its own claude.ai export link of the same shape.
-  * Every claude.ai export link works exactly once. A second try returns
-    "export_link_used". Turning a link into a signed storage URL needs your
-    claude.ai login, and Cloudflare blocks that call from outside a browser.
-  * The signed storage URLs need no login and last about 2 hours.
-
-So the work is split:
-
-  1. You open the emailed link in your browser. The manifest lands in Downloads.
-  2. This script starts a small receiver on 127.0.0.1 and prints a JavaScript
-     snippet (also copied to the clipboard on macOS). You paste it into the
-     DevTools console of a signed-in claude.ai tab. It turns each data link
-     into a signed URL, then moves the tab to the receiver's page with the
-     links after '#', and that page hands them to the script.
-  3. The script notices, downloads every zip, checks it, and unpacks it.
-
-Output goes to ~/Downloads/claude-export-<YYYYMMDD-HHMMSS>/, named from the
-manifest's own creation time, so the same export always lands in the same
-folder. Re-running is safe: files already downloaded and valid are skipped,
-and links already resolved are reused from links.json.
-
-Standard library only. Python 3.8+.
+See README.md for how the export format works and why a browser snippet is
+needed. Standard library only. Python 3.8+.
 """
 
 from __future__ import annotations
@@ -57,6 +31,8 @@ EXPORT_URL_RE = re.compile(
 SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*\.zip$")
 SIGNED_URL_PREFIX = "https://storage.googleapis.com/"
 LINKS_FORMAT = "claude-export-links/1"
+# Errors that mean the link was used up. Any other error is retried on a rerun.
+USED_UP_ERRORS = {"export_link_used", "export_consumed"}
 
 SNIPPET_TEMPLATE = r"""(async () => {
   // Claude export link resolver. Paste into the DevTools console of a
@@ -149,7 +125,8 @@ def find_manifest(arg: str | None) -> Path:
         "no export manifest found in ~/Downloads.\n"
         "Open the export link from your email in a browser where you are signed in to claude.ai.\n"
         "It downloads manifest-<...>.json. Then run this script again.\n"
-        "(Each link works once. If it says the link was used, request a new export.)"
+        "Each link works once. If it says the link was used, request a new export.\n"
+        "If your export downloaded as a single .zip instead, you don't need this script. Unzip that file."
     )
 
 
@@ -161,6 +138,7 @@ def stamp_of(created_at: str) -> str:
 # ---------------------------------------------------------------- zips
 
 def zip_ok(path: Path) -> bool:
+    """Read the whole zip and check every CRC. Slow for big files: call once."""
     try:
         with zipfile.ZipFile(path) as z:
             return z.testzip() is None
@@ -194,12 +172,15 @@ def download(url: str, dest: Path, attempts: int = 3) -> None:
 
 
 def safe_extract(zpath: Path, dest: Path) -> int:
-    dest.mkdir(parents=True, exist_ok=True)
-    root = dest.resolve()
+    """Unpack into a temporary folder, then rename it, so dest exists only when complete."""
+    tmp = dest.with_name(dest.name + ".partial")
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    root = tmp.resolve()
     n = 0
     with zipfile.ZipFile(zpath) as z:
         for info in z.infolist():
-            target = (dest / info.filename).resolve()
+            target = (tmp / info.filename).resolve()
             if root != target and root not in target.parents:
                 raise RuntimeError(f"{zpath.name}: refusing unsafe path {info.filename!r}")
             if info.is_dir():
@@ -209,6 +190,7 @@ def safe_extract(zpath: Path, dest: Path) -> int:
             with z.open(info) as src, open(target, "wb") as dst:
                 shutil.copyfileobj(src, dst, 1 << 20)
             n += 1
+    os.replace(tmp, dest)
     return n
 
 
@@ -248,18 +230,19 @@ class Links:
             self.add(rec)
         return True
 
+    def needs_resolving(self, name: str) -> bool:
+        """True if the link was never tried, or failed for a reason other than being used up."""
+        rec = self.recs.get(name)
+        if rec is None:
+            return True
+        return not rec.get("signed_url") and rec.get("error") not in USED_UP_ERRORS
+
     def save(self) -> None:
         write_json_atomic(self.path, {
             "format": LINKS_FORMAT,
             "manifest_created_at": self.created_at,
             "files": sorted(self.recs.values(), key=lambda r: r["filename"]),
         })
-
-
-def downloads_links_files(stamp: str) -> list[Path]:
-    # The browser may add " (1)" etc. if a file with that name already exists.
-    return sorted(DOWNLOADS.glob(f"claude-export-links-{stamp}*.json"),
-                  key=lambda p: p.stat().st_mtime)
 
 
 RECEIVE_PAGE = b"""<!doctype html><meta charset="utf-8"><title>Claude export</title>
@@ -325,7 +308,7 @@ class Receiver:
         self.server.shutdown()
 
 
-def build_snippet(created_at: str, stamp: str, files: list[dict], receive_url: str) -> str:
+def build_snippet(created_at: str, files: list[dict], receive_url: str) -> str:
     job = {
         "format": LINKS_FORMAT,
         "manifest_created_at": created_at,
@@ -342,39 +325,29 @@ def copy_to_clipboard(text: str) -> bool:
     return False
 
 
-def resolve_links(links: Links, need: list[dict], created_at: str, stamp: str,
+def resolve_links(links: Links, need: list[dict], created_at: str,
                   out_dir: Path, timeout: float, clipboard: bool) -> None:
     rx = Receiver(links)
-    already = set(downloads_links_files(stamp))
     try:
-        snippet = build_snippet(created_at, stamp, need, rx.url)
+        snippet = build_snippet(created_at, need, rx.url)
         snippet_path = out_dir / "resolve-links.js"
         snippet_path.write_text(snippet, encoding="utf-8")
         copied = clipboard and copy_to_clipboard(snippet)
         print()
         print(f"{len(need)} link(s) to resolve. Next steps:")
-        print("  1. Open a https://claude.ai tab in the browser where you are signed in.")
-        print("  2. Open DevTools: Cmd+Option+J in Chrome, Cmd+Option+C in Safari.")
+        print("  1. Open a https://claude.ai tab in Chrome, signed in.")
+        print("  2. Open the DevTools console with Cmd+Option+J (Ctrl+Shift+J on Windows and Linux).")
         print("  3. Paste the snippet into the console and press Enter."
               + (" It is on your clipboard." if copied else ""))
         print(f"     It is also saved at {snippet_path}")
         print("     If the console refuses to paste, type: allow pasting")
         print("  4. The tab moves to a local page that says the links were sent.")
         print("  Each link works once. Run the snippet once only.")
-        print(f"\nWaiting up to {int(timeout // 60)} minutes (Ctrl-C to stop) ...", flush=True)
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if rx.done.wait(1):
-                print("Received links from the browser.")
-                return
-            new = [p for p in downloads_links_files(stamp) if p not in already]
-            if new:
-                for p in new:
-                    if links.load_file(p):
-                        shutil.move(str(p), out_dir / p.name)
-                print("Found the links file in Downloads.")
-                return
-        print("Timed out waiting for the snippet.")
+        print(f"\nWaiting up to {timeout / 60:g} minutes (Ctrl-C to stop) ...", flush=True)
+        if rx.done.wait(timeout):
+            print("Received links from the browser.")
+        else:
+            print("Timed out waiting for the snippet.")
     finally:
         rx.close()
 
@@ -384,7 +357,8 @@ def resolve_links(links: Links, need: list[dict], created_at: str, stamp: str,
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("manifest", nargs="?", help="path to manifest-*.json (default: newest in ~/Downloads)")
-    ap.add_argument("--links", help="path to a claude-export-links-*.json saved by the snippet")
+    ap.add_argument("--links", help="a links file to load first, such as sessionStorage.claudeExportLinks "
+                                    "saved from the claude.ai tab")
     ap.add_argument("--out", help="output folder (default: ~/Downloads/claude-export-<manifest time>)")
     ap.add_argument("--no-extract", action="store_true", help="keep the zips only")
     ap.add_argument("--no-clipboard", action="store_true", help="do not copy the snippet to the clipboard")
@@ -398,8 +372,7 @@ def main() -> int:
     except ValueError as e:
         die(f"{mpath}: {e}")
     created_at = manifest["created_at"]
-    stamp = stamp_of(created_at)
-    out_dir = Path(args.out).expanduser() if args.out else DOWNLOADS / f"claude-export-{stamp}"
+    out_dir = Path(args.out).expanduser() if args.out else DOWNLOADS / f"claude-export-{stamp_of(created_at)}"
     zip_dir = out_dir / "zips"
     zip_dir.mkdir(parents=True, exist_ok=True)
 
@@ -410,21 +383,18 @@ def main() -> int:
     if mpath.resolve() != (out_dir / "manifest.json").resolve():
         shutil.copy2(mpath, out_dir / "manifest.json")
 
-    def missing() -> list[dict]:
-        return [f for f in files if not zip_ok(zip_dir / f["filename"])]
+    # Each zip is checked once: here, or by download() as it arrives.
+    good = {f["filename"] for f in files if zip_ok(zip_dir / f["filename"])}
+    todo = [f for f in files if f["filename"] not in good]
 
     links = Links(out_dir / "links.json", created_at, {f["filename"] for f in files})
-    if links.path.is_file():
-        links.load_file(links.path)
-    extra = [Path(args.links).expanduser()] if args.links else []
-    for p in extra + downloads_links_files(stamp):
-        if p.is_file() and links.load_file(p) and p.parent == DOWNLOADS:
-            shutil.move(str(p), out_dir / p.name)
+    for p in [links.path] + ([Path(args.links).expanduser()] if args.links else []):
+        if p.is_file() and not links.load_file(p):
+            print(f"warning: {p} is not a links file for this export; ignored")
 
-    todo = missing()
-    need = [f for f in todo if f["filename"] not in links.recs]
+    need = [f for f in todo if links.needs_resolving(f["filename"])]
     if need:
-        resolve_links(links, need, created_at, stamp, out_dir, args.timeout * 60, not args.no_clipboard)
+        resolve_links(links, need, created_at, out_dir, args.timeout * 60, not args.no_clipboard)
 
     failures: dict[str, str] = {}
     for f in todo:
@@ -439,26 +409,31 @@ def main() -> int:
         print(f"Downloading {name} ...", end=" ", flush=True)
         try:
             download(rec["signed_url"], zip_dir / name)
+            good.add(name)
             print(f"{(zip_dir / name).stat().st_size:,} bytes", flush=True)
         except Exception as e:
             print("FAILED")
             failures[name] = str(e)
 
-    todo = missing()
     if not args.no_extract:
         for f in files:
             z = zip_dir / f["filename"]
-            if zip_ok(z):
-                n = safe_extract(z, out_dir / "extracted" / z.stem)
+            dest = out_dir / "extracted" / z.stem
+            if f["filename"] in good and not dest.is_dir():
+                n = safe_extract(z, dest)
                 print(f"Extracted {f['filename']}: {n} file(s)")
 
+    missing = [f["filename"] for f in files if f["filename"] not in good]
     print()
-    print(f"{len(files) - len(todo)} of {len(files)} files downloaded to {zip_dir}")
-    if todo:
-        for f in todo:
-            print(f"  missing {f['filename']}: {failures.get(f['filename'], 'not downloaded')}")
-        print("A link that was already used cannot be resolved again; request a new export.")
-        print("An expired signed URL (about 2 hours) also needs a new export if its link was used.")
+    print(f"{len(files) - len(missing)} of {len(files)} files downloaded to {zip_dir}")
+    if missing:
+        for name in missing:
+            print(f"  missing {name}: {failures.get(name, 'not downloaded')}")
+        if any(links.needs_resolving(name) for name in missing):
+            print("Rerun the script to retry links that were not resolved or failed for a passing reason.")
+        if any(not links.needs_resolving(name) for name in missing):
+            print("A link that was used up cannot be resolved again. Request a new export for those files.")
+            print("An expired signed URL (about 2 hours) also needs a new export, since its link was used.")
         return 1
     return 0
 

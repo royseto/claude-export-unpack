@@ -34,11 +34,16 @@ Run `claude_export_download.py` for them. They should only have to sign in.
 
 ## If something goes wrong
 
-- If the script stopped before the handoff, the results are still in the claude.ai tab's `sessionStorage.claudeExportLinks`. Save that value as `links.json` in the output folder and rerun the script. It never resolves a link twice when `links.json` already has it.
+- If the script stopped before the handoff, the results are still in the claude.ai tab's `sessionStorage.claudeExportLinks`. Read that value with `javascript_tool`, save it to a file in the scratchpad, and rerun the script with `--links <that file>`. The script never asks again for a link that has a signed URL or a used-up error.
 - `export_consumed` or `export_link_used` means the link was used. If its file was not downloaded, the user needs a new export.
+- Any other link error, such as a network error or HTTP 429, is retried. A rerun writes a new `resolve-links.js` with only those links. Run it once, as in step 5.
 - An HTTP 403 on download means the signed URL expired. If its link was already used, the user needs a new export.
 - Rerunning is safe. Valid zips are skipped.
 
 ## Testing changes without using up links
 
 Run the script with an old manifest whose links are all used, with `--out` pointed at a scratch folder. Run the snippet. Every file should come back as `export_consumed`, and the script should report `Received links from the browser.` and exit 1. That tests the browser-to-script handoff without touching a live export.
+
+To test the script without a browser, copy a finished export's `manifest.json` and `zips/` to a scratch folder, delete some zips and `links.json`, and run the script with `--out` on that folder. Then POST a links payload (the same JSON the snippet builds) to the receive URL inside the new `resolve-links.js`.
+
+The README is for people running the script themselves. Keep both files in step when the steps change.
