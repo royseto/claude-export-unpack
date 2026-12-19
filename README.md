@@ -10,7 +10,7 @@ Claude exports used to arrive as a single zip. If yours did, you don't need this
 
 As of December 2026, the emailed link gives you a small JSON manifest instead. The manifest lists several zips, one per kind of data, and each zip has its own download link. This tool handles that format. The kinds seen so far are conversations, projects, memories, artifact_data, claude_code_cloud, frames, feedback, personal_finance and light_metadata.
 
-For an export with only a few files, you could instead paste each `export_url` from the manifest into your browser's address bar, one at a time. That avoids the console step below, but it hasn't been tested, and a mistyped or repeated link is lost. The script is most useful when there are many files, or when you want each zip checked, unpacked and safe to resume.
+For an export with only a few files, you could instead paste each `export_url` from the manifest into your browser's address bar, one at a time. That avoids the console step below, but it hasn't been tested. Also, a mistyped or repeated link is lost. The script is most useful when there are many files, or when you want each zip checked, unpacked and safe to resume.
 
 ## Read this first
 
@@ -27,13 +27,13 @@ The snippet sends nothing to any other site. The download URLs it returns need n
 ## Requirements
 
 - Python 3.8 or later. The script uses only the standard library.
-- A Chromium-based browser where you are signed in to claude.ai.
+- Chrome, signed in to claude.ai. Other Chromium-based browsers should work but haven't been tested.
 - macOS was the only system tested. On macOS the script also copies the snippet to your clipboard with `pbcopy`. Elsewhere, open `resolve-links.js` and copy it yourself.
 
 ## Steps
 
 1. Request an export in Claude's settings and wait for the email.
-2. Open the email's download link in your browser while signed in to claude.ai. It saves `manifest-<...>.json` to your Downloads folder.
+2. Open the email's download link in Chrome while signed in to claude.ai. It saves `manifest-<...>.json` to your Downloads folder.
 3. Run the script:
 
    ```bash
@@ -42,14 +42,16 @@ The snippet sends nothing to any other site. The download URLs it returns need n
 
    With no arguments it uses the newest `manifest-*.json` in `~/Downloads`.
 4. The script writes `resolve-links.js` to its output folder, copies it to the clipboard on macOS, and waits. Read the snippet.
-5. In a claude.ai tab, open the DevTools console with Cmd+Option+J on macOS or Ctrl+Shift+J on Windows and Linux. Paste the snippet and press Enter, once. If the browser refuses the paste, type `allow pasting` and press Enter first.
+5. In a Chrome tab on claude.ai, open the DevTools console with Cmd+Option+J on macOS or Ctrl+Shift+J on Windows and Linux. Paste the snippet and press Enter, once. If the browser refuses the paste, type `allow pasting` and press Enter first.
 6. The tab moves to a local page that says "Sent to the script." The script then downloads and unpacks everything.
 
-The browser step was tested in the Claude desktop app's built-in browser pane, which is Chromium. Desktop Chrome should behave the same, but these exact steps haven't been run in it.
+These steps were tested end to end in desktop Chrome on macOS in December 2026.
 
-## Let Claude run it
+## Using it with Claude
 
-The repo includes [SKILL.md](skills/claude-export-download/SKILL.md), which tells Claude how to run every step itself. In the Claude desktop app, open this repo in the Code tab and say "download my export" with your emailed link. Claude uses the app's built-in browser pane, and you only sign in. This needs the desktop app. The Claude Code CLI and the Claude in Chrome extension can't open claude.ai this way.
+The repo includes [SKILL.md](skills/claude-export-download/SKILL.md), which tells Claude how to run the script and recover from errors. Expect to do the browser steps yourself: opening the emailed link (step 2) and pasting the snippet into Chrome's console (step 5). Claude can run the script and report the results.
+
+Claude can't reliably run the snippet for you. In December 2026, the Claude desktop app's built-in browser refused to run JavaScript on claude.ai pages from a Claude session, and the Claude in Chrome extension can't open claude.ai at all. An earlier version of this tool did run the snippet in the desktop app's browser pane, but that path no longer passes, so don't count on it.
 
 ## What you get
 
