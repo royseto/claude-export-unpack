@@ -8,7 +8,7 @@ This project is not made by Anthropic and is not affiliated with it. It relies o
 
 Claude exports used to arrive as a single zip. If yours did, you don't need this tool. Unzip the file.
 
-As of December 2026, the emailed link gives you a small JSON manifest instead. The manifest lists several zips, one per kind of data, and each zip has its own download link. This tool handles that format. The kinds seen so far are conversations, projects, memories, artifact_data, claude_code_cloud, frames, feedback, personal_finance and light_metadata.
+As of December 2026, the emailed link gives you a small JSON manifest instead. The manifest lists several zips, one per kind of data, and each zip has its own download link. This tool handles that format. The kinds seen so far are conversations, projects, memories, artifact_data, claude_code_cloud, frames, feedback, personal_finance, reflections and light_metadata.
 
 For an export with only a few files, you could instead paste each `export_url` from the manifest into your browser's address bar, one at a time. That avoids the console step below, but it hasn't been tested. Also, a mistyped or repeated link is lost. The script is most useful when there are many files, or when you want each zip checked, unpacked and safe to resume.
 

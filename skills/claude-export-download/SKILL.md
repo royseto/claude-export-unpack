@@ -23,7 +23,7 @@ The user gives you an export link like `https://claude.ai/export/<org-uuid>/down
 - Don't call that API from the terminal. Cloudflare challenges it, and Claude Code's safety classifier blocked the attempt. It only works from a signed-in claude.ai page.
 - Signed storage URLs need no login and last about 2 hours. Fetch them with curl or Python, never by navigating the pane.
 - A claude.ai page can't read storage files (CORS). It also can't `fetch` http://127.0.0.1 (Chrome's local network access block), and the clipboard API fails in the pane because the page has no focus. The script works around all of this. The snippet moves the tab to a page the script serves on 127.0.0.1, with the links after `#`.
-- The manifest is JSON: `created_at`, `total_files`, and `data_files`, a list of `{batch_index, category, part, filename, export_url}`. Observed categories: light_metadata, projects, memories, personal_finance, feedback, frames, artifact_data, claude_code_cloud, conversations. Each file is a zip.
+- The manifest is JSON: `created_at`, `total_files`, and `data_files`, a list of `{batch_index, category, part, filename, export_url}`. Observed categories: light_metadata, projects, memories, personal_finance, reflections, feedback, frames, artifact_data, claude_code_cloud, conversations. Each file is a zip.
 
 ## Steps
 
