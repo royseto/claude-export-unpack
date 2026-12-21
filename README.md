@@ -96,6 +96,22 @@ Run the script with an old manifest whose links are all used, with `--out` point
 
 To test the script without a browser, copy a finished export's `manifest.json` and `zips/` to a scratch folder, delete some zips and `links.json`, and run the script with `--out` on that folder. Then POST a links payload (the same JSON the snippet builds) to the receive URL inside the new `resolve-links.js`.
 
+## Claude Code usage counter
+
+`claude_code_usage.py` is a second, separate tool. It reads the JSONL transcripts that Claude Code writes under `~/.claude/projects` and totals token use for a date range. It makes no model calls.
+
+```bash
+python3 claude_code_usage.py --since 2026-12-14 --until 2026-12-20
+```
+
+It writes CSV tables by day, project, model, effort, agent type, session and subagent, with cache reads and cache writes kept separate, plus a `summary.md`. Output goes to `out/`, which is gitignored. Pass `--root` more than once to add a mirror folder; a call that appears in two folders counts once. `--prompts` also writes each session's title and first prompts, for tagging sessions by task.
+
+The cost-equivalent column weights tokens by API list prices so models can be compared. It is not what a Claude plan charges. The price table is at the top of the script.
+
+The script stops with exit code 2 if a transcript record doesn't look as expected, so a format change shows up as an error rather than an undercount. `--lenient` reports the problems and goes on. It was tested on Claude Code transcripts from December 2026, on macOS.
+
+The outputs contain your folder paths, and with `--prompts` your prompts. Keep them private.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
